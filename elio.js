@@ -142,22 +142,14 @@ const INDUSTRIES = [
   { label: 'Landscaping',   osm: '"craft"="gardener"' },
 ];
 
-// Each industry has DESIGNS_PER_INDUSTRY designs: templates/<base>.html is
-// design 1, and <base>-2.html to <base>-5.html are the others. Demos take
-// turns through them, so two businesses in a row don't get the same site.
 const INDUSTRY_TEMPLATES = {
-  'Cafe':          'cafe',
-  'Bakery':        'bakery',
-  'Plumbing':      'plumbing',
-  'Electrician':   'electric',
-  'Pool Cleaning': 'pool',
-  'Landscaping':   'landscape',
+  'Cafe':          'cafe.html',
+  'Bakery':        'bakery.html',
+  'Plumbing':      'plumbing.html',
+  'Electrician':   'electric.html',
+  'Pool Cleaning': 'pool.html',
+  'Landscaping':   'landscape.html',
 };
-const DESIGNS_PER_INDUSTRY = 5;
-
-function templateFile(base, design){
-  return design <= 1 ? `${base}.html` : `${base}-${design}.html`;
-}
 
 const RADIUS_M = 15000;
 const PER_COMBO_CAP = 3;
@@ -197,18 +189,12 @@ function uid(){
   return Date.now().toString(36) + Math.random().toString(36).slice(2);
 }
 
-async function buildDemoHtml(lead, design = 1){
-  const base = INDUSTRY_TEMPLATES[lead.industry];
-  if(!base){
+async function buildDemoHtml(lead){
+  const file = INDUSTRY_TEMPLATES[lead.industry];
+  if(!file){
     throw new Error(`No template for industry "${lead.industry}"`);
   }
-  let template;
-  try{
-    template = await readFile(`./templates/${templateFile(base, design)}`, 'utf8');
-  }catch{
-    // A missing design falls back to design 1 rather than skipping the lead.
-    template = await readFile(`./templates/${templateFile(base, 1)}`, 'utf8');
-  }
+  const template = await readFile(`./templates/${file}`, 'utf8');
   const slug = slugify(lead.name);
   const email = `hello@${slug.replace(/-/g, '')}.com`;
   return template
@@ -343,22 +329,13 @@ async function processPendingDemos(){
     return;
   }
 
-  // Where each industry is in its rotation: how many of its demos exist now.
-  const { data: built } = await sb.from('leads').select('industry').not('demo_link', 'is', null);
-  const builtPerIndustry = {};
-  (built || []).forEach(r => { builtPerIndustry[r.industry] = (builtPerIndustry[r.industry] || 0) + 1; });
-
   console.log(`Building ${pending.length} demo site${pending.length>1?'s':''}...`);
   let succeeded = 0;
   for(const lead of pending){
     try{
-      const turn = builtPerIndustry[lead.industry] || 0;
-      const design = (turn % DESIGNS_PER_INDUSTRY) + 1;
-      builtPerIndustry[lead.industry] = turn + 1;
-
       const baseSlug = `trukoder-${slugify(lead.name)}`;
       const site = await netlifyCreateSiteWithFallback(baseSlug);
-      const html = await buildDemoHtml(lead, design);
+      const html = await buildDemoHtml(lead);
       await netlifyDeployHtml(site.id, html);
       const url = site.ssl_url || site.url || `https://${site.name}.netlify.app`;
 
@@ -370,7 +347,7 @@ async function processPendingDemos(){
       if(upd.error){
         console.error(`  ✗ ${lead.name}: deployed but DB update failed: ${upd.error.message}`);
       } else {
-        console.log(`  ✓ ${lead.name} (design ${design}) → ${url}`);
+        console.log(`  ✓ ${lead.name} → ${url}`);
         succeeded++;
       }
     }catch(e){
