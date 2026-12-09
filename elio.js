@@ -1,5 +1,6 @@
 import { createClient } from '@supabase/supabase-js';
 import { readFile } from 'node:fs/promises';
+import { createHash } from 'node:crypto';
 
 const SUPABASE_URL = process.env.SUPABASE_URL;
 const SUPABASE_KEY = process.env.SUPABASE_KEY;
@@ -162,9 +163,10 @@ const BATCH_DELAY_MS = 1200;
 const MAX_RETRIES = 3;
 const RETRY_BASE_MS = 3000;
 const MAX_REGIONS_PER_RUN = 5;
+const DEMO_CAP = 15;          // stop building demos once this many exist
+const DRAFT_QUEUE_CAP = 100;  // stop finding leads while this many wait for review
 
 const sleep = (ms) => new Promise(r => setTimeout(r, ms));
-
 
 function escapeHtml(s){
   return String(s||'').replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;');
@@ -186,8 +188,6 @@ function todayPlus(days){
 function uid(){
   return Date.now().toString(36) + Math.random().toString(36).slice(2);
 }
-
-function pick(arr){ return arr[Math.floor(Math.random() * arr.length)]; }
 
 async function buildDemoHtml(lead){
   const file = INDUSTRY_TEMPLATES[lead.industry];
@@ -236,7 +236,6 @@ async function netlifyCreateSiteWithFallback(baseSlug){
 }
 
 async function netlifyDeployHtml(siteId, html){
-  const { createHash } = await import('node:crypto');
   const sha = createHash('sha1').update(html).digest('hex');
 
   const r1 = await fetch(`https://api.netlify.com/api/v1/sites/${siteId}/deploys`, {
@@ -312,10 +311,10 @@ async function processPendingDemos(){
     console.log('No NETLIFY_TOKEN — skipping demo processing.');
     return;
   }
-    const { count: demoCount } = await sb.from('leads').select('*', { count: 'exact', head: true }).not('demo_link', 'is', null);
-  if(demoCount !== null && demoCount >= 15){
+  const { count: demoCount } = await sb.from('leads').select('*', { count: 'exact', head: true }).not('demo_link', 'is', null);
+  if(demoCount !== null && demoCount >= DEMO_CAP){
     console.log(`Demo cap reached (${demoCount} already built). Skipping new demos.`);
-    await logHeartbeat(`Demo cap reached (${demoCount}/15). Pausing demo creation.`);
+    await logHeartbeat(`Demo cap reached (${demoCount}/${DEMO_CAP}). Pausing demo creation.`);
     return;
   }
   const { data: pending, error } = await sb.from('leads')
@@ -520,16 +519,17 @@ async function scanRegion(region, existingNames){
 
 async function main(){
   console.log('Elio waking up at', new Date().toISOString());
-    const { count: draftCount } = await sb.from('lead_drafts').select('*', { count: 'exact', head: true });
-  if(draftCount !== null && draftCount >= 100){
+  const { count: draftCount } = await sb.from('lead_drafts').select('*', { count: 'exact', head: true });
+  if(draftCount !== null && draftCount >= DRAFT_QUEUE_CAP){
     console.log(`Queue has ${draftCount} drafts. Pausing lead finding.`);
-    await logHeartbeat(`Queue full (${draftCount}/100). Skipping lead finding.`);
+    await logHeartbeat(`Queue full (${draftCount}/${DRAFT_QUEUE_CAP}). Skipping lead finding.`);
     return;
   }
   const existingNames = await loadExisting();
 
-  const now = new Date();
-  const slotIndex = Math.floor((now.getUTCHours() * 60 + now.getUTCMinutes()) / 30);
+  // Zapier runs Elio once an hour, so each hour starts on the next region and
+  // all of them take turns. (Half-hour slots skipped every other region.)
+  const slotIndex = Math.floor(Date.now() / 3600000);
 
   let allCandidates = [];
   let regionsTried = [];
