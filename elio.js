@@ -411,6 +411,7 @@ async function fetchOverpass(city){
       name: t.name,
       tel: t.phone || t['contact:phone'] || null,
       website: t.website || t['contact:website'] || null,
+      hours: t.opening_hours || null,
       chains: isChain ? [{ name: t.brand || 'chain' }] : [],
       rating: null,
       photos: [],
@@ -565,10 +566,18 @@ async function main(){
       date_added: todayPlus(0),
       rating: extractRating(place),
       photo_url: extractPhotoUrl(place),
+      opening_hours: place.hours || null,
     };
   });
 
-  const { error } = await sb.from('lead_drafts').insert(rows);
+  // opening_hours needs its column in Supabase. Until that SQL has run,
+  // insert without it rather than losing the run's leads.
+  let { error } = await sb.from('lead_drafts').insert(rows);
+  if(error && /opening_hours/.test(error.message)){
+    console.log('No opening_hours column yet; saving drafts without hours.');
+    rows.forEach(r => { delete r.opening_hours; });
+    ({ error } = await sb.from('lead_drafts').insert(rows));
+  }
   if(error){
     console.error('Draft insert failed:', error.message);
     await logHeartbeat(`ERROR inserting drafts: ${error.message}`);
