@@ -595,7 +595,8 @@ async function main(){
 
 async function run(){
   await main();
-  await processPendingDemos();
+  // Demos are no longer built automatically: Leilani calls first and makes
+  // the demo by hand for businesses that say yes.
   await processApprovedDeletions();
 }
 
