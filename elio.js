@@ -317,9 +317,13 @@ async function processPendingDemos(){
     await logHeartbeat(`Demo cap reached (${demoCount}/${DEMO_CAP}). Pausing demo creation.`);
     return;
   }
+  // Leads marked demo_engine 'v2' are built by the design engine runner
+  // (trukoder-elio-portal/.github/workflows/build-demos.yml); Elio's
+  // quick template only builds the rest.
   const { data: pending, error } = await sb.from('leads')
     .select('*')
-    .eq('pending_demo', true);
+    .eq('pending_demo', true)
+    .or('demo_engine.is.null,demo_engine.neq.v2');
   if(error){
     console.error('Failed to load pending demos:', error.message);
     return;
